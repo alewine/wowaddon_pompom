@@ -432,7 +432,7 @@ end
 
 local function Probe()
     local function p(...) print("|cffFFD100PomPom probe|r", ...) end
-    p("project", Show(WOW_PROJECT_ID), "in combat", Show(UnitAffectingCombat("player")))
+    p("v3 | project", Show(WOW_PROJECT_ID), "in combat", Show(UnitAffectingCombat("player")))
     p("spell", Show(POM_SPELL_NAME), "id", Show(POM_SPELL_ID), "known", Show(SpellKnown(POM_SPELL_ID)))
 
     if C_Secrets and C_Secrets.GetSpellAuraSecrecy then
