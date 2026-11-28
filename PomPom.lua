@@ -45,6 +45,11 @@ end
 
 local CombatLogInfo = (C_CombatLog and C_CombatLog.GetCurrentEventInfo) or CombatLogGetCurrentEventInfo
 
+-- Forever (project 18) and Retail (1) make COMBAT_LOG_EVENT_UNFILTERED a
+-- protected event: registering it, or unregistering it, raises
+-- ADDON_ACTION_FORBIDDEN. BigWigs and ElvUI skip the combat log there too.
+local COMBAT_LOG_BLOCKED = WOW_PROJECT_ID == 18 or WOW_PROJECT_ID == 1
+
 -- Forever can hand addons "secret" values in combat. Comparing or doing math
 -- on one is an error, so callers skip them.
 local function IsSecret(v)
@@ -748,7 +753,9 @@ function UpdateAvailability()
         end
     end
 
-    if pomAvailable then
+    if COMBAT_LOG_BLOCKED then
+        -- no bounce tracking here; the recast cooldown bar still works
+    elseif pomAvailable then
         ev:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
     else
         ev:UnregisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
@@ -769,6 +776,9 @@ ev:SetScript("OnEvent", function(self, event, ...)
         self:RegisterEvent("PLAYER_REGEN_DISABLED")
         UpdateAvailability()
         print("|cffFFD100PomPom|r loaded. Use |cffFFD100/pom|r for options.")
+        if COMBAT_LOG_BLOCKED then
+            print("|cffFFD100PomPom|r: this client blocks the combat log for addons, so bounce tracking is off. The recast cooldown bar still works.")
+        end
     elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
         HandleCombatLog()
     elseif event == "PLAYER_REGEN_DISABLED" then

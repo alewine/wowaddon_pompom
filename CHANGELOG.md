@@ -13,6 +13,10 @@
   uses a different spell ID for Prayer of Mending, PomPom finds it by
   name. Combat log events and cooldowns that Forever hides as secret
   values are skipped instead of raising errors.
+- Fix `ADDON_ACTION_FORBIDDEN` on Forever. Forever, like Retail, doesn't
+  let addons register the combat log, so PomPom no longer tries there.
+  Bounce tracking is off on Forever for now (PomPom says so at login);
+  the recast cooldown bar still works.
 
 ## 1.6.3
 - Add provisional WoW Forever support (Interface 16001). Not yet verified
