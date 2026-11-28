@@ -36,6 +36,13 @@
   blue bar froze and the ready pulse and beep never fired. PomPom now times
   the cooldown itself from your last Prayer of Mending cast, using the
   cooldown it last read out of combat (10s on Forever).
+- Forever, in combat: since PoM itself can't be followed there, PomPom now
+  focuses on keeping it up. It beeps and pulses every time PoM comes off
+  cooldown (not at the pull), whether or not it thinks PoM is still
+  bouncing. The charges badge and the gold 30s bar are hidden in combat
+  instead of guessed, and the name shows who you last cast PoM on. The
+  frame no longer goes idle mid-fight; it resyncs from the buff when combat
+  ends. Classic Era and TBC keep full bounce tracking.
 
 ## 1.6.3
 - Add provisional WoW Forever support (Interface 16001). Not yet verified

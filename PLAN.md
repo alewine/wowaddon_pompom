@@ -21,13 +21,13 @@ Run with `/pom probe` on Bill's priest (level 60, PoM talent), grouped with Pheu
 - Out of combat: track PoM from the buff on the player and group (`UNIT_AURA`, roster changes, 1 s backup scan).
 - In combat: no buff scans; keep the last known state. Charges show "?" and the name goes grey. Rescan when combat ends.
 - Own casts restart the 30 s timer with 5 charges on the cast target. The cast comes from `UNIT_SPELLCAST_SUCCEEDED`, or from PoM's cooldown starting if the spell ID is secret.
-- `/pom probe` (v5): spell IDs, secrecy, each lookup per group member, buff lists per filter, cooldown, last cast caught.
+- `/pom probe` (v6): spell IDs, secrecy, each lookup per group member, buff lists per filter, cooldown, last cast caught.
 
 Tested offline with a mocked client only. The v4 in-combat behaviour hasn't been seen in game yet.
 
-## Next: test in game (v4)
+## Next: test in game (v6)
 
-`/reload`, check the probe's first line says `v4`, then in a fight with PoM on Pheuz:
+`/reload`, check the probe's first line says `v6`, then in a fight with PoM on Pheuz:
 
 1. Frame stays on Pheuz through the pull, badge "?", name grey.
 2. Recast mid-fight: timer resets to 30 s on the new target.
@@ -41,8 +41,7 @@ Tested offline with a mocked client only. The v4 in-combat behaviour hasn't been
 ## Next: code
 
 1. **Self-timed recast cooldown: built in v5, needs an in-game check.** Test on 2026-11-28 (solo, PoM on self): in combat the cooldown reads `<secret>` (bar froze, no beep), but `UNIT_SPELLCAST_SUCCEEDED` still gives the spell ID, and out of combat the cooldown reads 10 s. So when the cooldown is secret, PomPom now times it from the last caught cast plus the last readable duration. Offline test: one beep 10 s after each cast, none early.
-2. **Expiry in combat.** The pulse and beep need PomPom to think PoM is active. On Forever in combat that means within 30 s of the last cast or of the last out-of-combat state. If that runs out mid-fight, the frame goes idle while PoM may still be bouncing. Options: stay "active, unknown" until combat ends; or keep the cue tied to the recast cooldown only. Decide after the test.
-3. **Charges after a cast in combat.** Showing "?" is honest. Optionally show "5" until the first expected bounce; probably not worth it.
+2. **Goal on Forever (decided 2026-11-28): keep PoM up in combat by recasting on cooldown.** Charges and holder can't be read in combat, and Bill casts on tanks anyway. Built in v6: in combat the beep and pulse fire each time the cooldown ends (no cue at the pull), the badge and gold bar are hidden, the name is the last cast target, and the frame doesn't go idle until the post-combat rescan. Needs an in-game check.
 
 ## Before releasing (tag `v1.6.4`)
 

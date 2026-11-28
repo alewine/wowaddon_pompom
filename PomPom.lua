@@ -114,6 +114,7 @@ local state = {
 local main, iconTex, iconGlow, iconGlow2, countBg, countText, nameText, durationBar, cdBar, dragHandle
 local config, configLock, configScale, configBgAlpha, configSound, configSoundPick, configSoundTest, configFadeOOC, availabilityLabel
 local wasCdReady = true -- edge-trigger for the recast-ready sound
+local readyCue = false  -- Forever, in combat: PoM came off cooldown and hasn't been recast
 local pomAvailable = false
 local availabilityReason = nil
 local inCombat = false
@@ -168,16 +169,18 @@ end
 local function ApplyActiveVisual()
     iconTex:SetDesaturated(false)
     iconTex:SetAlpha(1.0)
-    -- While hidden, charges can't be followed: show "?" and grey the name.
-    countText:SetText(state.hidden and "?" or tostring(state.charges))
-    countBg:Show()
-
-    local short = StripRealm(state.targetName) or (state.hidden and "In combat" or "")
-    nameText:SetText(short)
-    local c = ClassColorFor(state.targetName)
+    -- While hidden (Forever, in combat) charges can't be followed, so no badge.
+    -- The name is then whoever we last cast PoM on.
     if state.hidden then
-        nameText:SetTextColor(0.72, 0.70, 0.64, 1)
-    elseif c then
+        countBg:Hide()
+    else
+        countText:SetText(tostring(state.charges))
+        countBg:Show()
+    end
+
+    nameText:SetText(StripRealm(state.targetName) or "")
+    local c = ClassColorFor(state.targetName)
+    if c then
         nameText:SetTextColor(c.r, c.g, c.b, 1)
     else
         nameText:SetTextColor(1, 1, 1, 1)
@@ -497,7 +500,7 @@ end
 
 local function Probe()
     local function p(...) print("|cffFFD100PomPom probe|r", ...) end
-    p("v5 | project", Show(WOW_PROJECT_ID), "in combat", Show(UnitAffectingCombat("player")))
+    p("v6 | project", Show(WOW_PROJECT_ID), "in combat", Show(UnitAffectingCombat("player")))
     p("spell", Show(POM_SPELL_NAME), "id", Show(POM_SPELL_ID), "known", Show(SpellKnown(POM_SPELL_ID)))
 
     if C_Secrets and C_Secrets.GetSpellAuraSecrecy then
@@ -595,8 +598,9 @@ local function OnUpdate(self, elapsed)
     if state.idleAt > 0 and now >= state.idleAt then
         GoIdle()
     end
-    -- Duration expiry
-    if state.active and now >= state.bounceEnd then
+    -- Duration expiry. Not while hidden: PoM may still be bouncing, and we
+    -- can't see it. The rescan at the end of combat settles it.
+    if state.active and now >= state.bounceEnd and not state.hidden then
         GoIdle()
     end
 
@@ -627,8 +631,22 @@ local function OnUpdate(self, elapsed)
         cdBar:SetValue(0)
     end
 
+    -- Forever in combat: PoM can't be followed, so the cue is simply "the
+    -- cooldown ended this fight and you haven't recast yet". Not at the pull.
+    if not cdReady then
+        readyCue = false
+    elseif not wasCdReady and inCombat then
+        readyCue = true
+    end
+    local pulse
+    if state.hidden then
+        pulse = readyCue
+    else
+        pulse = state.active and cdReady
+    end
+
     -- Pulse the icon glow whenever recast is available but PoM is still bouncing.
-    if state.active and cdReady then
+    if pulse then
         if not iconGlow:IsShown() then
             iconGlow:Show()
             iconGlow2:Show()
@@ -641,9 +659,10 @@ local function OnUpdate(self, elapsed)
         iconGlow2:Hide()
     end
 
-    -- Edge-trigger: recast just became available while PoM is still active.
-    -- Only beep in combat — an OOC ready-cue would be noise between fights.
-    if state.active and cdReady and not wasCdReady and inCombat then
+    -- Edge-trigger: recast just became available while PoM is still active
+    -- (on Forever, where that can't be known in combat: whenever it comes off
+    -- cooldown). Only beep in combat; an OOC ready-cue would be noise.
+    if (state.active or state.hidden) and cdReady and not wasCdReady and inCombat then
         if DB().sound then PlayPomSound() end
     end
     wasCdReady = cdReady
@@ -1057,7 +1076,7 @@ ev:SetScript("OnEvent", function(self, event, ...)
         UpdateAvailability()
         print("|cffFFD100PomPom|r loaded. Use |cffFFD100/pom|r for options.")
         if COMBAT_LOG_BLOCKED then
-            print("|cffFFD100PomPom|r: this client blocks the combat log, so PomPom tracks the Prayer of Mending buff instead. |cffFFD100/pom probe|r shows what it can see.")
+            print("|cffFFD100PomPom|r: this client blocks the combat log, so PomPom tracks the Prayer of Mending buff out of combat. In combat it beeps whenever PoM comes off cooldown. |cffFFD100/pom probe|r shows what it can see.")
         end
     elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
         HandleCombatLog()
@@ -1077,6 +1096,7 @@ ev:SetScript("OnEvent", function(self, event, ...)
         inCombat = true
         if COMBAT_LOG_BLOCKED then
             state.hidden = true
+            if durationBar then durationBar:Hide() end
             if state.active then ApplyActiveVisual() end
         end
         ApplyFadeState()
@@ -1084,6 +1104,8 @@ ev:SetScript("OnEvent", function(self, event, ...)
         inCombat = false
         if COMBAT_LOG_BLOCKED then
             state.hidden = false
+            readyCue = false
+            if durationBar then durationBar:Show() end
             if state.active then ApplyActiveVisual() end
             ScanAuras() -- buffs are readable again: resync
         end
