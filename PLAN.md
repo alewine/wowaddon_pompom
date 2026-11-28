@@ -23,19 +23,17 @@ Run with `/pom probe` on Bill's priest (level 60, PoM talent), grouped with Pheu
 - Own casts restart the 30 s timer with 5 charges on the cast target. The cast comes from `UNIT_SPELLCAST_SUCCEEDED`, or from PoM's cooldown starting if the spell ID is secret.
 - `/pom probe` (v6): spell IDs, secrecy, each lookup per group member, buff lists per filter, cooldown, last cast caught.
 
-Tested offline with a mocked client only. The v4 in-combat behaviour hasn't been seen in game yet.
+Tested in game 2026-11-28 (solo, v5): out of combat everything works; in combat the cooldown reads `<secret>`, the cast event still gives the spell ID, and the self-timed beep fired on time. v6 is tested offline only.
 
 ## Next: test in game (v6)
 
-`/reload`, check the probe's first line says `v6`, then in a fight with PoM on Pheuz:
+`/reload`, check the probe's first line says `v6`, then in a fight:
 
-1. Frame stays on Pheuz through the pull, badge "?", name grey.
-2. Recast mid-fight: timer resets to 30 s on the new target.
-3. Blue cooldown bar, icon pulse and ready beep: do they work in combat?
-4. After combat: frame snaps to the real holder and charges, or goes idle.
-5. `/pom probe` mid-fight. Read two lines:
-   - `cooldown:` real numbers means the recast cue works in combat; `<secret>` means it doesn't (see step 1 below).
-   - `last cast:` "cast event" means `UNIT_SPELLCAST_SUCCEEDED` gives the spell ID in combat; "a cast succeeded but its spell ID is secret" means it doesn't.
+1. At the pull with PoM off cooldown: no beep, no pulse.
+2. Cast PoM: the frame shows your target's name, no badge, no gold bar; the blue bar drains over 10 s.
+3. When the blue bar empties: one beep and the icon pulses until you recast.
+4. Go more than 30 s without recasting: the frame stays up (doesn't go idle).
+5. After combat: the badge and gold bar come back with the real holder and charges, or the frame goes idle.
 6. BugSack.
 
 ## Next: code
