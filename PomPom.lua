@@ -326,8 +326,9 @@ end
 -- every read is pcall'd and secret results are skipped. /pom probe reports
 -- what the client actually exposes.
 
--- In TBC the cast is 33076 and the buff it leaves on the target is 41635.
-local POM_AURA_IDS = { 41635, 33076 }
+-- The buff PoM leaves on its target: 401877 on Forever (cast 401859, seen
+-- with /pom probe 2026-11-27), 41635 in TBC (cast 33076).
+local POM_AURA_IDS = { 401877, 41635, 33076 }
 local auraStatus = "not scanned yet" -- last scan result, for /pom probe
 local nextAuraScan = 0
 
