@@ -108,6 +108,7 @@ local state = {
     charges    = 0,
     bounceEnd  = 0,
     idleAt     = 0,
+    hidden     = false, -- Forever in combat: buff details can't be read
 }
 
 local main, iconTex, iconGlow, iconGlow2, countBg, countText, nameText, durationBar, cdBar, dragHandle
@@ -167,13 +168,16 @@ end
 local function ApplyActiveVisual()
     iconTex:SetDesaturated(false)
     iconTex:SetAlpha(1.0)
-    countText:SetText(tostring(state.charges))
+    -- While hidden, charges can't be followed: show "?" and grey the name.
+    countText:SetText(state.hidden and "?" or tostring(state.charges))
     countBg:Show()
 
-    local short = StripRealm(state.targetName) or ""
+    local short = StripRealm(state.targetName) or (state.hidden and "In combat" or "")
     nameText:SetText(short)
     local c = ClassColorFor(state.targetName)
-    if c then
+    if state.hidden then
+        nameText:SetTextColor(0.72, 0.70, 0.64, 1)
+    elseif c then
         nameText:SetTextColor(c.r, c.g, c.b, 1)
     else
         nameText:SetTextColor(1, 1, 1, 1)
@@ -331,6 +335,7 @@ end
 local POM_AURA_IDS = { 401877, 41635, 33076 }
 local auraStatus = "not scanned yet" -- last scan result, for /pom probe
 local nextAuraScan = 0
+local lastPomCastAt = 0 -- GetTime() of our last PoM cast
 
 local function GroupUnits()
     local units = { "player" }
@@ -386,6 +391,9 @@ local function IsMine(aura)
 end
 
 local function ScanAuras()
+    -- In combat Forever answers "none" for PoM even while it's up, so a scan
+    -- would wrongly go idle. Keep the last known state until combat ends.
+    if inCombat then return end
     local foundUnit, foundAura
     local status = "none"
     for _, unit in ipairs(GroupUnits()) do
@@ -419,7 +427,9 @@ local function ScanAuras()
         auraStatus = status
         -- Only go idle on a clean "not there"; on an error or a secret, keep
         -- what we last saw rather than guess.
-        if status == "none" and state.active and state.idleAt == 0 then
+        -- Right after a cast the buff may not have landed yet; don't count that.
+        if status == "none" and state.active and state.idleAt == 0
+            and GetTime() - lastPomCastAt > 2 then
             state.idleAt = GetTime() + IDLE_GRACE
         end
     end
@@ -430,9 +440,63 @@ local function Show(v)
     return tostring(v)
 end
 
+-- ── Own casts (clients without the combat log) ──────────────────────
+-- Buff reads are blocked in combat, but our own cast still tells us PoM
+-- went out: restart the 30s timer with full charges on the cast target.
+-- The cast is caught from UNIT_SPELLCAST_SUCCEEDED, or, if Forever hides
+-- the spell ID there, from PoM's cooldown starting.
+
+local sent = { spell = nil, target = nil, at = 0 } -- last UNIT_SPELLCAST_SENT
+local lastCast = "none seen"  -- for /pom probe
+local lastCdStart = 0
+
+local function OnPomCast(via)
+    local now = GetTime()
+    if now - lastPomCastAt < 1 then return end -- event and cooldown both fired
+    lastPomCastAt = now
+
+    -- The target from SENT, if it was this cast; else the current target.
+    local target
+    if now - sent.at < 5 then target = sent.target end
+    if target == nil or target == "" then target = UnitName("target") end
+    lastCast = ("%s at %.1f, target %s"):format(via, now, Show(target))
+    if IsSecret(target) or target == "" then target = nil end
+
+    state.active     = true
+    state.targetName = target
+    state.charges    = POM_MAX
+    state.bounceEnd  = now + POM_DURATION
+    state.idleAt     = 0
+    ApplyActiveVisual()
+end
+
+local function OnSpellcastSent(unit, target, _, spellID)
+    if unit ~= "player" then return end
+    sent.spell, sent.target, sent.at = spellID, target, GetTime()
+end
+
+local function OnSpellcastSucceeded(unit, _, spellID)
+    if unit ~= "player" then return end
+    if IsSecret(spellID) then
+        lastCast = "a cast succeeded but its spell ID is secret"
+        return -- the cooldown check in OnUpdate catches PoM instead
+    end
+    if spellID == POM_SPELL_ID then OnPomCast("cast event") end
+end
+
+-- Called every update with PoM's cooldown: a fresh cooldown start means
+-- we just cast it.
+local function CheckCooldownCast(start, duration, now)
+    if start == nil or duration == nil or duration <= 1.5 then return end
+    if start ~= lastCdStart then
+        lastCdStart = start
+        if now - start < 1 then OnPomCast("cooldown start") end
+    end
+end
+
 local function Probe()
     local function p(...) print("|cffFFD100PomPom probe|r", ...) end
-    p("v3 | project", Show(WOW_PROJECT_ID), "in combat", Show(UnitAffectingCombat("player")))
+    p("v4 | project", Show(WOW_PROJECT_ID), "in combat", Show(UnitAffectingCombat("player")))
     p("spell", Show(POM_SPELL_NAME), "id", Show(POM_SPELL_ID), "known", Show(SpellKnown(POM_SPELL_ID)))
 
     if C_Secrets and C_Secrets.GetSpellAuraSecrecy then
@@ -503,7 +567,11 @@ local function Probe()
             end
         end
     end
-    p("last scan:", auraStatus, "| tracking:", state.active and (Show(state.targetName) .. " x" .. Show(state.charges)) or "idle")
+    local cs, cd = SpellCooldown(POM_SPELL_ID)
+    p("cooldown: start", Show(cs), "duration", Show(cd), "| now", ("%.1f"):format(GetTime()))
+    p("last cast:", lastCast)
+    p("last scan:", auraStatus, "| tracking:", state.active and (Show(state.targetName) .. " x" .. Show(state.charges)) or "idle",
+      state.hidden and "(hidden in combat)" or "")
 end
 
 -- ── Update loop ──────────────────────────────────────────────────────
@@ -546,6 +614,7 @@ local function OnUpdate(self, elapsed)
         -- Can't read it this frame: leave the bar and the ready state as they were.
         cdReady = wasCdReady
     elseif start and duration and duration > 1.5 then
+        if COMBAT_LOG_BLOCKED then CheckCooldownCast(start, duration, now) end
         local remain = math.max(0, (start + duration) - now)
         cdBar:SetValue(remain / POM_COOLDOWN)
         if remain > 0 then cdReady = false end
@@ -952,10 +1021,14 @@ function UpdateAvailability()
         if pomAvailable then
             ev:RegisterEvent("UNIT_AURA")
             ev:RegisterEvent("GROUP_ROSTER_UPDATE")
+            ev:RegisterEvent("UNIT_SPELLCAST_SENT")
+            ev:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
             ScanAuras()
         else
             ev:UnregisterEvent("UNIT_AURA")
             ev:UnregisterEvent("GROUP_ROSTER_UPDATE")
+            ev:UnregisterEvent("UNIT_SPELLCAST_SENT")
+            ev:UnregisterEvent("UNIT_SPELLCAST_SUCCEEDED")
         end
     elseif pomAvailable then
         ev:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
@@ -991,11 +1064,24 @@ ev:SetScript("OnEvent", function(self, event, ...)
         end
     elseif event == "GROUP_ROSTER_UPDATE" then
         ScanAuras()
+    elseif event == "UNIT_SPELLCAST_SENT" then
+        OnSpellcastSent(...)
+    elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+        OnSpellcastSucceeded(...)
     elseif event == "PLAYER_REGEN_DISABLED" then
         inCombat = true
+        if COMBAT_LOG_BLOCKED then
+            state.hidden = true
+            if state.active then ApplyActiveVisual() end
+        end
         ApplyFadeState()
     elseif event == "PLAYER_REGEN_ENABLED" then
         inCombat = false
+        if COMBAT_LOG_BLOCKED then
+            state.hidden = false
+            if state.active then ApplyActiveVisual() end
+            ScanAuras() -- buffs are readable again: resync
+        end
         ApplyFadeState()
     elseif event == "SPELLS_CHANGED" then
         UpdateAvailability()

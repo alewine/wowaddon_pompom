@@ -25,6 +25,13 @@
 - Add `/pom probe`, which prints what the client exposes about PoM: the
   spell ID, its aura secrecy level, and what each lookup returns on each
   group member.
+- Forever, in combat: Forever hides Prayer of Mending from addons in
+  combat (buff lookups return nothing, buff lists throw), so bounces
+  can't be followed there. PomPom now keeps the last known state through
+  combat instead of going idle, shows the charges as "?" with the name
+  greyed, and restarts the 30s timer on your target whenever you cast
+  PoM (seen from your own cast event, or from PoM's cooldown starting).
+  It rescans as soon as combat ends.
 
 ## 1.6.3
 - Add provisional WoW Forever support (Interface 16001). Not yet verified
