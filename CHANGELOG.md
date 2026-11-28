@@ -43,6 +43,11 @@
   instead of guessed, and the name shows who you last cast PoM on. The
   frame no longer goes idle mid-fight; it resyncs from the buff when combat
   ends. Classic Era and TBC keep full bounce tracking.
+- New look: a round icon ringed by the recast cooldown. A blue arc with a
+  spark at its head sweeps clockwise round the icon and empties when PoM
+  can be cast again; when ready, the icon and ring pulse gold. The target
+  name and the gold 30s duration bar are gone (the name couldn't update in
+  combat on Forever). The bounce badge stays.
 
 ## 1.6.3
 - Add provisional WoW Forever support (Interface 16001). Not yet verified

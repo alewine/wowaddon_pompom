@@ -1,6 +1,7 @@
 -- PomPom: Prayer of Mending tracker (self-cast only).
--- Layout: icon (left) with bounce-count badge, target name (top-right),
--- gold 30s duration bar and blue 10s recast cooldown bar (stacked below name).
+-- Layout: round icon with a bounce-count badge, ringed by the recast
+-- cooldown: a blue arc with a spark at its head that sweeps clockwise round
+-- the icon and is gone when PoM can be cast again.
 
 -- ── API shims ────────────────────────────────────────────────────────
 -- WoW Forever runs the modern engine, where the old spell and combat log
@@ -111,7 +112,8 @@ local state = {
     hidden     = false, -- Forever in combat: buff details can't be read
 }
 
-local main, iconTex, iconGlow, iconGlow2, countBg, countText, nameText, durationBar, cdBar, dragHandle
+local main, iconTex, iconGlow, countBg, countText, dragHandle, bgDisc, ringSpark
+local ringSegs = {}
 local config, configLock, configScale, configBgAlpha, configSound, configSoundPick, configSoundTest, configFadeOOC, availabilityLabel
 local wasCdReady = true -- edge-trigger for the recast-ready sound
 local readyCue = false  -- Forever, in combat: PoM came off cooldown and hasn't been recast
@@ -119,43 +121,12 @@ local pomAvailable = false
 local availabilityReason = nil
 local inCombat = false
 local mainCreated = false
-local UpdateLockVisuals, ApplyBgAlpha, ApplyConfigAvailability, ApplyFadeState, UpdateAvailability
+local UpdateLockVisuals, ApplyBgAlpha, ApplyConfigAvailability, ApplyFadeState, UpdateAvailability, SetRing
 
 -- ── Helpers ──────────────────────────────────────────────────────────
 
-local function StripRealm(name)
-    if not name then return nil end
-    local base = strsplit("-", name)
-    return base
-end
-
 local function IsMe(guid)
     return guid == UnitGUID("player")
-end
-
-local function ClassColorFor(name)
-    if not name or not RAID_CLASS_COLORS then return nil end
-    local short = StripRealm(name)
-
-    if UnitName("player") == short then
-        local _, cls = UnitClass("player")
-        return RAID_CLASS_COLORS[cls]
-    end
-    for i = 1, 4 do
-        local u = "party" .. i
-        if UnitExists(u) and UnitName(u) == short then
-            local _, cls = UnitClass(u)
-            return RAID_CLASS_COLORS[cls]
-        end
-    end
-    for i = 1, 40 do
-        local u = "raid" .. i
-        if UnitExists(u) and UnitName(u) == short then
-            local _, cls = UnitClass(u)
-            return RAID_CLASS_COLORS[cls]
-        end
-    end
-    return nil
 end
 
 local function ResolveIcon()
@@ -170,20 +141,11 @@ local function ApplyActiveVisual()
     iconTex:SetDesaturated(false)
     iconTex:SetAlpha(1.0)
     -- While hidden (Forever, in combat) charges can't be followed, so no badge.
-    -- The name is then whoever we last cast PoM on.
     if state.hidden then
         countBg:Hide()
     else
         countText:SetText(tostring(state.charges))
         countBg:Show()
-    end
-
-    nameText:SetText(StripRealm(state.targetName) or "")
-    local c = ClassColorFor(state.targetName)
-    if c then
-        nameText:SetTextColor(c.r, c.g, c.b, 1)
-    else
-        nameText:SetTextColor(1, 1, 1, 1)
     end
 end
 
@@ -191,8 +153,6 @@ local function ApplyIdleVisual()
     iconTex:SetDesaturated(true)
     iconTex:SetAlpha(0.55)
     countBg:Hide()
-    nameText:SetText("No target")
-    nameText:SetTextColor(0.72, 0.70, 0.64, 1)
 end
 
 local function GoActive(target, charges)
@@ -212,7 +172,6 @@ local function GoIdle()
     state.idleAt     = 0
     ApplyIdleVisual()
     if iconGlow then iconGlow:Hide() end
-    if iconGlow2 then iconGlow2:Hide() end
 end
 
 -- ── Availability + combat fade ──────────────────────────────────
@@ -500,7 +459,7 @@ end
 
 local function Probe()
     local function p(...) print("|cffFFD100PomPom probe|r", ...) end
-    p("v6 | project", Show(WOW_PROJECT_ID), "in combat", Show(UnitAffectingCombat("player")))
+    p("v7 | project", Show(WOW_PROJECT_ID), "in combat", Show(UnitAffectingCombat("player")))
     p("spell", Show(POM_SPELL_NAME), "id", Show(POM_SPELL_ID), "known", Show(SpellKnown(POM_SPELL_ID)))
 
     if C_Secrets and C_Secrets.GetSpellAuraSecrecy then
@@ -604,31 +563,22 @@ local function OnUpdate(self, elapsed)
         GoIdle()
     end
 
-    -- Duration bar
-    if state.active then
-        local remain = math.max(0, state.bounceEnd - now)
-        durationBar:SetValue(remain / POM_DURATION)
-    else
-        durationBar:SetValue(0)
-    end
-
-    -- Cooldown bar (from actual spell CD)
+    -- Cooldown ring (from the actual spell CD)
     local start, duration = SpellCooldown(POM_SPELL_ID)
     local cdReady = true
+    local cdFrac = 0 -- share of the cooldown still to run
     if IsSecret(start) or IsSecret(duration) then
         -- Forever hides the cooldown in combat. Time it ourselves from the last
         -- PoM cast we caught, using the duration last read out of combat.
         local remain = math.max(0, (lastPomCastAt + knownCooldown) - now)
-        cdBar:SetValue(remain / POM_COOLDOWN)
+        cdFrac = remain / knownCooldown
         if remain > 0 then cdReady = false end
     elseif start and duration and duration > 1.5 then
         knownCooldown = duration
         if COMBAT_LOG_BLOCKED then CheckCooldownCast(start, duration, now) end
         local remain = math.max(0, (start + duration) - now)
-        cdBar:SetValue(remain / POM_COOLDOWN)
+        cdFrac = remain / duration
         if remain > 0 then cdReady = false end
-    else
-        cdBar:SetValue(0)
     end
 
     -- Forever in combat: PoM can't be followed, so the cue is simply "the
@@ -645,19 +595,17 @@ local function OnUpdate(self, elapsed)
         pulse = state.active and cdReady
     end
 
-    -- Pulse the icon glow whenever recast is available but PoM is still bouncing.
+    -- Pulse the icon and the ring gold whenever PoM can be recast but is
+    -- still bouncing.
+    local glow
     if pulse then
-        if not iconGlow:IsShown() then
-            iconGlow:Show()
-            iconGlow2:Show()
-        end
-        local pulse = 0.55 + 0.45 * math.sin(now * 8) -- fast pulse, alpha 0.10-1.00
-        iconGlow:SetAlpha(pulse)
-        iconGlow2:SetAlpha(pulse * 0.55)
+        glow = 0.55 + 0.45 * math.sin(now * 8) -- fast pulse, alpha 0.10-1.00
+        if not iconGlow:IsShown() then iconGlow:Show() end
+        iconGlow:SetAlpha(glow * 0.55)
     elseif iconGlow:IsShown() then
         iconGlow:Hide()
-        iconGlow2:Hide()
     end
+    SetRing(cdFrac, glow)
 
     -- Edge-trigger: recast just became available while PoM is still active
     -- (on Forever, where that can't be known in combat: whenever it comes off
@@ -670,24 +618,72 @@ end
 
 -- ── Main frame ───────────────────────────────────────────────────────
 
+local ICON_SIZE     = 44
+local RING_RADIUS   = 27 -- to the middle of the ring
+local RING_WIDTH    = 3
+local RING_SEGMENTS = 72
+local RING_TRACK    = { 0, 0, 0, 0.55 }
+local RING_COOLDOWN = { 0.31, 0.58, 0.96, 1 }
+local RING_READY    = { 1, 0.82, 0.20 }
+
+-- Crop a texture to a circle (needs mask textures; else it stays square).
+local function MakeRound(tex, owner)
+    if not owner.CreateMaskTexture or not tex.AddMaskTexture then return end
+    local mask = owner:CreateMaskTexture()
+    mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask",
+        "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    mask:SetAllPoints(tex)
+    tex:AddMaskTexture(mask)
+end
+
+-- Place a texture on the ring at angle a (radians, clockwise from 12
+-- o'clock), turned so its width runs along the ring.
+local function PlaceOnRing(tex, a)
+    tex:ClearAllPoints()
+    tex:SetPoint("CENTER", main, "CENTER", RING_RADIUS * math.sin(a), RING_RADIUS * math.cos(a))
+    if tex.SetRotation then tex:SetRotation(-a) end
+end
+
+-- frac: share of the cooldown still to run (1 = just cast, 0 = ready).
+-- The spent part of the ring runs clockwise from 12 o'clock to the spark;
+-- the rest of the ring is lit. glow: pulse alpha while PoM is ready.
+function SetRing(frac, glow)
+    local head = (1 - frac) * RING_SEGMENTS
+    for i = 1, RING_SEGMENTS do
+        local seg = ringSegs[i]
+        if glow then
+            seg:SetVertexColor(RING_READY[1], RING_READY[2], RING_READY[3], glow)
+        elseif frac > 0 and i - 0.5 >= head then
+            seg:SetVertexColor(RING_COOLDOWN[1], RING_COOLDOWN[2], RING_COOLDOWN[3], RING_COOLDOWN[4])
+        else
+            seg:SetVertexColor(RING_TRACK[1], RING_TRACK[2], RING_TRACK[3], RING_TRACK[4])
+        end
+    end
+    if frac > 0 and frac < 1 then
+        PlaceOnRing(ringSpark, (1 - frac) * 2 * math.pi)
+        ringSpark:Show()
+    else
+        ringSpark:Hide()
+    end
+end
+
 local function CreateMainFrame()
     local db = DB()
 
-    main = CreateFrame("Frame", "PomPomMain", UIParent, "BackdropTemplate")
-    main:SetSize(240, 54)
+    local size = 2 * (RING_RADIUS + RING_WIDTH) + 2
+    main = CreateFrame("Frame", "PomPomMain", UIParent)
+    main:SetSize(size, size)
     main:ClearAllPoints()
     main:SetPoint(db.point, UIParent, db.relPoint, db.x, db.y)
     main:SetScale(db.scale)
     main:SetMovable(true)
     main:SetClampedToScreen(true)
-    main:SetBackdrop({
-        bgFile   = "Interface\\Buttons\\WHITE8X8",
-        edgeFile = "Interface\\Buttons\\WHITE8X8",
-        edgeSize = 1,
-        insets   = { left = 1, right = 1, top = 1, bottom = 1 },
-    })
-    main:SetBackdropColor(0.06, 0.05, 0.08, db.bgAlpha or 0.85)
-    main:SetBackdropBorderColor(0, 0, 0, 0.9)
+
+    -- Round dark background behind icon and ring ("Background opacity").
+    bgDisc = main:CreateTexture(nil, "BACKGROUND")
+    bgDisc:SetTexture("Interface\\Buttons\\WHITE8X8")
+    bgDisc:SetAllPoints(main)
+    MakeRound(bgDisc, main)
 
     main:SetScript("OnMouseDown", function(self, button)
         if button == "LeftButton" and not DB().locked then
@@ -702,27 +698,37 @@ local function CreateMainFrame()
     end)
     main:SetScript("OnUpdate", OnUpdate)
 
-    -- Icon container
-    local iconSize = 44
-    local iconFrame = CreateFrame("Frame", nil, main, "BackdropTemplate")
-    iconFrame:SetSize(iconSize, iconSize)
-    iconFrame:SetPoint("LEFT", main, "LEFT", 7, 0)
-    iconFrame:SetBackdrop({
-        edgeFile = "Interface\\Buttons\\WHITE8X8",
-        edgeSize = 1,
-    })
-    iconFrame:SetBackdropBorderColor(0, 0, 0, 0.85)
+    -- Cooldown ring: short segments laid round the icon, plus a spark that
+    -- marks the head of the arc.
+    local segLen = 2 * math.pi * RING_RADIUS / RING_SEGMENTS + 0.6 -- slight overlap, no gaps
+    for i = 1, RING_SEGMENTS do
+        local seg = main:CreateTexture(nil, "ARTWORK")
+        seg:SetTexture("Interface\\Buttons\\WHITE8X8")
+        seg:SetSize(segLen, RING_WIDTH)
+        PlaceOnRing(seg, (i - 0.5) / RING_SEGMENTS * 2 * math.pi)
+        ringSegs[i] = seg
+    end
+    ringSpark = main:CreateTexture(nil, "OVERLAY")
+    ringSpark:SetTexture("Interface\\CastingBar\\UI-CastingBar-Spark")
+    ringSpark:SetBlendMode("ADD")
+    ringSpark:SetSize(16, 3 * RING_WIDTH + 6)
+    ringSpark:Hide()
+
+    -- Icon, cropped round
+    local iconFrame = CreateFrame("Frame", nil, main)
+    iconFrame:SetSize(ICON_SIZE, ICON_SIZE)
+    iconFrame:SetPoint("CENTER", main, "CENTER", 0, 0)
 
     iconTex = iconFrame:CreateTexture(nil, "ARTWORK")
     iconTex:SetTexture(ResolveIcon())
     iconTex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    iconTex:SetPoint("TOPLEFT", iconFrame, "TOPLEFT", 1, -1)
-    iconTex:SetPoint("BOTTOMRIGHT", iconFrame, "BOTTOMRIGHT", -1, 1)
+    iconTex:SetAllPoints(iconFrame)
+    MakeRound(iconTex, iconFrame)
 
     -- Bounce count badge (black backdrop + text, drawn above glow via frame level)
     countBg = CreateFrame("Frame", nil, iconFrame, "BackdropTemplate")
     countBg:SetSize(22, 20)
-    countBg:SetPoint("BOTTOMRIGHT", iconFrame, "BOTTOMRIGHT", 4, -3)
+    countBg:SetPoint("BOTTOMRIGHT", iconFrame, "BOTTOMRIGHT", 8, -6)
     countBg:SetFrameLevel(iconFrame:GetFrameLevel() + 8)
     countBg:SetBackdrop({
         bgFile   = "Interface\\Buttons\\WHITE8X8",
@@ -738,60 +744,14 @@ local function CreateMainFrame()
     countText:SetTextColor(1, 0.82, 0, 1)
     countText:SetPoint("CENTER", countBg, "CENTER", 0, -1)
 
-    -- Pulsing glow: two additive layers — an outer soft halo and an inner brightener.
-    iconGlow = iconFrame:CreateTexture(nil, "OVERLAY", nil, 1)
-    iconGlow:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
+    -- Pulsing glow: an additive gold wash over the round icon.
+    iconGlow = iconFrame:CreateTexture(nil, "OVERLAY")
+    iconGlow:SetTexture("Interface\\Buttons\\WHITE8X8")
     iconGlow:SetBlendMode("ADD")
-    iconGlow:SetVertexColor(1, 0.85, 0.30, 1)
-    iconGlow:SetPoint("TOPLEFT", iconFrame, "TOPLEFT", -16, 16)
-    iconGlow:SetPoint("BOTTOMRIGHT", iconFrame, "BOTTOMRIGHT", 16, -16)
+    iconGlow:SetVertexColor(1, 0.68, 0.15, 1)
+    iconGlow:SetAllPoints(iconFrame)
+    MakeRound(iconGlow, iconFrame)
     iconGlow:Hide()
-
-    iconGlow2 = iconFrame:CreateTexture(nil, "OVERLAY", nil, 0)
-    iconGlow2:SetTexture("Interface\\Buttons\\WHITE8X8")
-    iconGlow2:SetBlendMode("ADD")
-    iconGlow2:SetVertexColor(1, 0.68, 0.15, 1)
-    iconGlow2:SetPoint("TOPLEFT", iconFrame, "TOPLEFT", -4, 4)
-    iconGlow2:SetPoint("BOTTOMRIGHT", iconFrame, "BOTTOMRIGHT", 4, -4)
-    iconGlow2:Hide()
-
-    -- Target name (upper-right of icon)
-    nameText = main:CreateFontString(nil, "OVERLAY")
-    nameText:SetFont("Fonts\\FRIZQT__.TTF", 14, "OUTLINE")
-    nameText:SetJustifyH("LEFT")
-    nameText:SetPoint("TOPLEFT", iconFrame, "TOPRIGHT", 9, -1)
-    nameText:SetShadowColor(0, 0, 0, 1)
-    nameText:SetShadowOffset(1, -1)
-
-    -- Cooldown bar (top, blue) — the shorter timer
-    cdBar = CreateFrame("StatusBar", nil, main, "BackdropTemplate")
-    cdBar:SetSize(170, 7)
-    cdBar:SetPoint("TOPLEFT", nameText, "BOTTOMLEFT", 0, -5)
-    cdBar:SetMinMaxValues(0, 1)
-    cdBar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
-    cdBar:SetStatusBarColor(0.31, 0.58, 0.96, 1)
-    cdBar:SetBackdrop({
-        bgFile   = "Interface\\Buttons\\WHITE8X8",
-        edgeFile = "Interface\\Buttons\\WHITE8X8",
-        edgeSize = 1,
-    })
-    cdBar:SetBackdropColor(0, 0, 0, 0.6)
-    cdBar:SetBackdropBorderColor(0, 0, 0, 0.9)
-
-    -- Duration bar (bottom, gold) — the longer timer
-    durationBar = CreateFrame("StatusBar", nil, main, "BackdropTemplate")
-    durationBar:SetSize(170, 7)
-    durationBar:SetPoint("TOPLEFT", cdBar, "BOTTOMLEFT", 0, -3)
-    durationBar:SetMinMaxValues(0, 1)
-    durationBar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
-    durationBar:SetStatusBarColor(0.95, 0.76, 0.29, 1)
-    durationBar:SetBackdrop({
-        bgFile   = "Interface\\Buttons\\WHITE8X8",
-        edgeFile = "Interface\\Buttons\\WHITE8X8",
-        edgeSize = 1,
-    })
-    durationBar:SetBackdropColor(0, 0, 0, 0.6)
-    durationBar:SetBackdropBorderColor(0, 0, 0, 0.9)
 
     -- Drag handle (shown when unlocked)
     dragHandle = main:CreateTexture(nil, "OVERLAY")
@@ -801,6 +761,8 @@ local function CreateMainFrame()
     dragHandle:SetPoint("RIGHT", main, "LEFT", -4, 0)
     dragHandle:Hide()
 
+    ApplyBgAlpha()
+    SetRing(0)
     ApplyIdleVisual()
 end
 
@@ -808,17 +770,15 @@ end
 
 function ApplyBgAlpha()
     if not main then return end
-    main:SetBackdropColor(0.06, 0.05, 0.08, DB().bgAlpha or 0.85)
+    bgDisc:SetVertexColor(0.06, 0.05, 0.08, DB().bgAlpha or 0.85)
 end
 
 function UpdateLockVisuals()
     if DB().locked then
         dragHandle:Hide()
-        main:SetBackdropBorderColor(0, 0, 0, 0.9)
         main:EnableMouse(false)
     else
         dragHandle:Show()
-        main:SetBackdropBorderColor(1, 0.84, 0, 0.75)
         main:EnableMouse(true)
     end
 end
@@ -1096,7 +1056,6 @@ ev:SetScript("OnEvent", function(self, event, ...)
         inCombat = true
         if COMBAT_LOG_BLOCKED then
             state.hidden = true
-            if durationBar then durationBar:Hide() end
             if state.active then ApplyActiveVisual() end
         end
         ApplyFadeState()
@@ -1105,7 +1064,6 @@ ev:SetScript("OnEvent", function(self, event, ...)
         if COMBAT_LOG_BLOCKED then
             state.hidden = false
             readyCue = false
-            if durationBar then durationBar:Show() end
             if state.active then ApplyActiveVisual() end
             ScanAuras() -- buffs are readable again: resync
         end

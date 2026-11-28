@@ -8,9 +8,9 @@ A minimal Prayer of Mending tracker for World of Warcraft Classic. Self-cast onl
 
 ## What it does
 
-- Shows the Prayer of Mending icon, the current target's name (class-colored), and the remaining bounce count as a WoW-style aura badge.
-- Two stacked timer bars: **10 s recast cooldown** in blue on top, **30 s bounce duration** in gold on the bottom.
-- Pulses the icon in gold when your recast becomes available while a PoM is still bouncing — recast now, don't waste the second charge floating out there.
+- Shows a round Prayer of Mending icon with the remaining bounce count as a WoW-style aura badge.
+- A blue ring round the icon shows the **10 s recast cooldown**: a spark sweeps clockwise and the ring empties as PoM comes off cooldown.
+- Pulses the icon and ring in gold when your recast becomes available while a PoM is still bouncing — recast now, don't waste the second charge floating out there.
 - Plays a configurable beep the moment the recast timer expires.
 - Fades to 25% out of combat and snaps back to full alpha the instant combat starts (toggle in config).
 - Draggable when unlocked — a gold border and drag handle appear.
