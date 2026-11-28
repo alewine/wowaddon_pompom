@@ -6,6 +6,13 @@
   PomPom never loaded there. A `PomPom_Camelot.toc` now declares
   Interface 16001 and `AllowLoadGameType: camelot`, the way other
   Forever addons do.
+- Fix the load error on Forever (`PomPom.lua:6: attempt to call a nil
+  value`). Forever's modern engine moved the spell and combat log
+  functions under `C_Spell`, `C_SpellBook` and `C_CombatLog`. PomPom now
+  uses those when present and the old functions on Classic. If Forever
+  uses a different spell ID for Prayer of Mending, PomPom finds it by
+  name. Combat log events and cooldowns that Forever hides as secret
+  values are skipped instead of raising errors.
 
 ## 1.6.3
 - Add provisional WoW Forever support (Interface 16001). Not yet verified

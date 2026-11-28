@@ -2,8 +2,59 @@
 -- Layout: icon (left) with bounce-count badge, target name (top-right),
 -- gold 30s duration bar and blue 10s recast cooldown bar (stacked below name).
 
+-- ── API shims ────────────────────────────────────────────────────────
+-- WoW Forever runs the modern engine, where the old spell and combat log
+-- globals moved under C_Spell, C_SpellBook and C_CombatLog. Classic clients
+-- still have the old globals. Try the new API first, then the old one.
+
+local function SpellName(spell)
+    if C_Spell and C_Spell.GetSpellName then return C_Spell.GetSpellName(spell) end
+    if GetSpellInfo then return (GetSpellInfo(spell)) end
+end
+
+-- Spell ID for a spell name, or nil if the player doesn't know it.
+local function SpellIDByName(name)
+    if C_Spell and C_Spell.GetSpellInfo then
+        local info = C_Spell.GetSpellInfo(name)
+        return info and info.spellID
+    end
+    if GetSpellInfo then return select(7, GetSpellInfo(name)) end
+end
+
+local function SpellTexture(id)
+    if C_Spell and C_Spell.GetSpellTexture then return C_Spell.GetSpellTexture(id) end
+    if GetSpellTexture then return GetSpellTexture(id) end
+end
+
+local function SpellCooldown(id)
+    if C_Spell and C_Spell.GetSpellCooldown then
+        local cd = C_Spell.GetSpellCooldown(id)
+        if cd then return cd.startTime, cd.duration end
+        return
+    end
+    if GetSpellCooldown then return GetSpellCooldown(id) end
+end
+
+local function SpellKnown(id)
+    if not id then return false end
+    if IsPlayerSpell and IsPlayerSpell(id) then return true end
+    if IsSpellKnown and IsSpellKnown(id) then return true end
+    if C_SpellBook and C_SpellBook.IsSpellKnown and C_SpellBook.IsSpellKnown(id) then return true end
+    return false
+end
+
+local CombatLogInfo = (C_CombatLog and C_CombatLog.GetCurrentEventInfo) or CombatLogGetCurrentEventInfo
+
+-- Forever can hand addons "secret" values in combat. Comparing or doing math
+-- on one is an error, so callers skip them.
+local function IsSecret(v)
+    return issecretvalue ~= nil and issecretvalue(v) or false
+end
+
+-- 33076 is Prayer of Mending in TBC Classic. Forever may give its talent
+-- version another ID, so CheckAvailability also looks it up by name.
 local POM_SPELL_ID   = 33076
-local POM_SPELL_NAME = GetSpellInfo(POM_SPELL_ID) or "Prayer of Mending"
+local POM_SPELL_NAME = SpellName(POM_SPELL_ID) or "Prayer of Mending"
 local POM_ICON       = "Interface\\Icons\\Spell_Holy_PrayerofMending"
 local POM_MAX        = 5
 local POM_DURATION   = 30
@@ -101,7 +152,7 @@ local function ClassColorFor(name)
 end
 
 local function ResolveIcon()
-    local t = GetSpellTexture and GetSpellTexture(POM_SPELL_ID)
+    local t = SpellTexture(POM_SPELL_ID)
     if t and t ~= "" then return t end
     return POM_ICON
 end
@@ -159,10 +210,14 @@ local function CheckAvailability()
     if class ~= "PRIEST" then
         return false, "PomPom is priest-only."
     end
-    local known = (IsPlayerSpell and IsPlayerSpell(POM_SPELL_ID))
-        or (IsSpellKnown and IsSpellKnown(POM_SPELL_ID))
-    if not known then
-        return false, "Prayer of Mending is not in your spellbook."
+    if not SpellKnown(POM_SPELL_ID) then
+        -- Not known under the TBC ID: look the spell up by name instead,
+        -- and track that ID from now on if the player has it.
+        local id = SpellIDByName(POM_SPELL_NAME)
+        if not SpellKnown(id) then
+            return false, "Prayer of Mending is not in your spellbook."
+        end
+        POM_SPELL_ID = id
     end
     return true
 end
@@ -227,9 +282,13 @@ end
 local function HandleCombatLog()
     local _, event, _, srcGUID, _, _, _,
           _, dstName, _, _,
-          spellID, spellName = CombatLogGetCurrentEventInfo()
-    local rest = { select(15, CombatLogGetCurrentEventInfo()) }
+          spellID, spellName = CombatLogInfo()
+    local rest = { select(15, CombatLogInfo()) }
 
+    if IsSecret(srcGUID) or IsSecret(spellID) or IsSecret(spellName)
+        or IsSecret(dstName) or IsSecret(rest[2]) then
+        return
+    end
     if not IsMe(srcGUID) then return end
     if spellID ~= POM_SPELL_ID and spellName ~= POM_SPELL_NAME then return end
 
@@ -283,9 +342,12 @@ local function OnUpdate(self, elapsed)
     end
 
     -- Cooldown bar (from actual spell CD)
-    local start, duration = GetSpellCooldown(POM_SPELL_ID)
+    local start, duration = SpellCooldown(POM_SPELL_ID)
     local cdReady = true
-    if start and duration and duration > 1.5 then
+    if IsSecret(start) or IsSecret(duration) then
+        -- Can't read it this frame: leave the bar and the ready state as they were.
+        cdReady = wasCdReady
+    elseif start and duration and duration > 1.5 then
         local remain = math.max(0, (start + duration) - now)
         cdBar:SetValue(remain / POM_COOLDOWN)
         if remain > 0 then cdReady = false end
