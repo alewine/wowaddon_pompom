@@ -112,7 +112,7 @@ local state = {
     hidden     = false, -- Forever in combat: buff details can't be read
 }
 
-local main, iconTex, iconGlow, countBg, countText, dragHandle, bgDisc, ringSpark
+local main, iconTex, iconGlow, countBg, countText, bgDisc, ringSpark
 local ringSegs = {}
 local config, configLock, configScale, configBgAlpha, configSound, configSoundPick, configSoundTest, configFadeOOC, availabilityLabel
 local wasCdReady = true -- edge-trigger for the recast-ready sound
@@ -753,13 +753,6 @@ local function CreateMainFrame()
     MakeRound(iconGlow, iconFrame)
     iconGlow:Hide()
 
-    -- Drag handle (shown when unlocked)
-    dragHandle = main:CreateTexture(nil, "OVERLAY")
-    dragHandle:SetTexture("Interface\\Buttons\\WHITE8X8")
-    dragHandle:SetVertexColor(1, 0.84, 0, 0.75)
-    dragHandle:SetSize(4, 30)
-    dragHandle:SetPoint("RIGHT", main, "LEFT", -4, 0)
-    dragHandle:Hide()
 
     ApplyBgAlpha()
     SetRing(0)
@@ -774,13 +767,7 @@ function ApplyBgAlpha()
 end
 
 function UpdateLockVisuals()
-    if DB().locked then
-        dragHandle:Hide()
-        main:EnableMouse(false)
-    else
-        dragHandle:Show()
-        main:EnableMouse(true)
-    end
+    main:EnableMouse(not DB().locked)
 end
 
 local function CreateConfigFrame()
