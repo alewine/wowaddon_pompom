@@ -23,7 +23,7 @@ Run with `/pom probe` on Bill's priest (level 60, PoM talent), grouped with Pheu
 - Own casts restart the 30 s timer with 5 charges on the cast target. The cast comes from `UNIT_SPELLCAST_SUCCEEDED`, or from PoM's cooldown starting if the spell ID is secret.
 - `/pom probe` (v6): spell IDs, secrecy, each lookup per group member, buff lists per filter, cooldown, last cast caught.
 
-Tested in game 2026-11-28 (solo, v5): out of combat everything works; in combat the cooldown reads `<secret>`, the cast event still gives the spell ID, and the self-timed beep fired on time. v6 is tested offline only.
+Tested in game 2026-11-28 (solo, v5): out of combat everything works; in combat the cooldown reads `<secret>`, the cast event still gives the spell ID, and the self-timed beep fired on time. v6 (recast cue) confirmed in game the same day. v7 (round icon, cooldown ring, no name or duration bar) confirmed in game: ring looks good.
 
 ## Next: test in game (v6)
 
