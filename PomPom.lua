@@ -319,6 +319,159 @@ local function HandleCombatLog()
     end
 end
 
+-- ── Aura tracking (clients without the combat log) ──────────────────
+-- Forever doesn't give addons the combat log, so there PomPom watches the
+-- Prayer of Mending buff itself on the player and the group. In combat,
+-- Forever may hide aura data as secret values or throw on aura reads, so
+-- every read is pcall'd and secret results are skipped. /pom probe reports
+-- what the client actually exposes.
+
+-- In TBC the cast is 33076 and the buff it leaves on the target is 41635.
+local POM_AURA_IDS = { 41635, 33076 }
+local auraStatus = "not scanned yet" -- last scan result, for /pom probe
+local nextAuraScan = 0
+
+local function GroupUnits()
+    local units = { "player" }
+    if IsInRaid and IsInRaid() then
+        for i = 1, (GetNumGroupMembers and GetNumGroupMembers() or 0) do
+            units[#units + 1] = "raid" .. i
+        end
+    else
+        for i = 1, 4 do units[#units + 1] = "party" .. i end
+    end
+    return units
+end
+
+local function PomIDs()
+    local ids = { POM_SPELL_ID }
+    for _, id in ipairs(POM_AURA_IDS) do
+        if id ~= POM_SPELL_ID then ids[#ids + 1] = id end
+    end
+    return ids
+end
+
+-- One aura lookup. Returns the aura (or nil) and how it went:
+-- "ok", "none", "error" (the call threw), "secret" or "missing".
+local function TryLookup(fn, ...)
+    if not fn then return nil, "missing" end
+    local ok, aura = pcall(fn, ...)
+    if not ok then return nil, "error" end
+    if IsSecret(aura) then return nil, "secret" end
+    if not aura then return nil, "none" end
+    return aura, "ok"
+end
+
+local function FindPomAura(unit)
+    local U = C_UnitAuras
+    if not U then return nil, "missing" end
+    local worst = "none"
+    for _, id in ipairs(PomIDs()) do
+        local aura, how = TryLookup(U.GetUnitAuraBySpellID, unit, id)
+        if aura then return aura, how end
+        if how == "error" or how == "secret" then worst = how end
+    end
+    local aura, how = TryLookup(U.GetAuraDataBySpellName, unit, POM_SPELL_NAME, "HELPFUL")
+    if aura then return aura, how end
+    if how == "error" or how == "secret" then worst = how end
+    return nil, worst
+end
+
+-- Only track our own PoM. If the caster is hidden, assume it's ours.
+local function IsMine(aura)
+    local src = aura.sourceUnit
+    if src == nil or IsSecret(src) then return true end
+    return UnitIsUnit(src, "player") and true or false
+end
+
+local function ScanAuras()
+    local foundUnit, foundAura
+    local status = "none"
+    for _, unit in ipairs(GroupUnits()) do
+        if UnitExists(unit) then
+            local aura, how = FindPomAura(unit)
+            if aura and IsMine(aura) then
+                foundUnit, foundAura, status = unit, aura, "ok"
+                break
+            end
+            if how == "error" or how == "secret" then status = how end
+        end
+    end
+
+    if foundAura then
+        local name    = UnitName(foundUnit)
+        local charges = foundAura.applications
+        local expires = foundAura.expirationTime
+        if IsSecret(name) or IsSecret(charges) or IsSecret(expires) then
+            auraStatus = "found on " .. foundUnit .. ", but its fields are secret"
+            return
+        end
+        auraStatus = "found on " .. foundUnit
+        if not charges or charges < 1 then charges = 1 end
+        state.active     = true
+        state.targetName = name
+        state.charges    = charges
+        state.bounceEnd  = (expires and expires > 0) and expires or (GetTime() + POM_DURATION)
+        state.idleAt     = 0
+        ApplyActiveVisual()
+    else
+        auraStatus = status
+        -- Only go idle on a clean "not there"; on an error or a secret, keep
+        -- what we last saw rather than guess.
+        if status == "none" and state.active and state.idleAt == 0 then
+            state.idleAt = GetTime() + IDLE_GRACE
+        end
+    end
+end
+
+local function Show(v)
+    if IsSecret(v) then return "<secret>" end
+    return tostring(v)
+end
+
+local function Probe()
+    local function p(...) print("|cffFFD100PomPom probe|r", ...) end
+    p("project", Show(WOW_PROJECT_ID), "in combat", Show(UnitAffectingCombat("player")))
+    p("spell", Show(POM_SPELL_NAME), "id", Show(POM_SPELL_ID), "known", Show(SpellKnown(POM_SPELL_ID)))
+
+    if C_Secrets and C_Secrets.GetSpellAuraSecrecy then
+        if Enum and Enum.SecrecyLevel then
+            local levels = {}
+            for k, v in pairs(Enum.SecrecyLevel) do levels[#levels + 1] = k .. "=" .. Show(v) end
+            p("secrecy levels:", table.concat(levels, " "))
+        end
+        for _, id in ipairs(PomIDs()) do
+            local ok, s = pcall(C_Secrets.GetSpellAuraSecrecy, id)
+            p("aura secrecy for", id, ok and Show(s) or "error")
+        end
+    else
+        p("C_Secrets.GetSpellAuraSecrecy: not available")
+    end
+
+    local U = C_UnitAuras
+    if not U then p("C_UnitAuras: not available") return end
+    for _, unit in ipairs(GroupUnits()) do
+        if UnitExists(unit) then
+            local tries = {}
+            for _, id in ipairs(PomIDs()) do
+                tries[#tries + 1] = { "by ID " .. id, U.GetUnitAuraBySpellID, unit, id }
+            end
+            tries[#tries + 1] = { "by name", U.GetAuraDataBySpellName, unit, POM_SPELL_NAME, "HELPFUL" }
+            for _, t in ipairs(tries) do
+                local aura, how = TryLookup(t[2], t[3], t[4], t[5])
+                if aura then
+                    p(unit, Show(UnitName(unit)), t[1] .. ":", "spellId", Show(aura.spellId),
+                      "stacks", Show(aura.applications), "expires", Show(aura.expirationTime),
+                      "duration", Show(aura.duration), "source", Show(aura.sourceUnit))
+                elseif how ~= "none" then
+                    p(unit, t[1] .. ":", how)
+                end
+            end
+        end
+    end
+    p("last scan:", auraStatus, "| tracking:", state.active and (Show(state.targetName) .. " x" .. Show(state.charges)) or "idle")
+end
+
 -- ── Update loop ──────────────────────────────────────────────────────
 
 local throttle = 0
@@ -328,6 +481,12 @@ local function OnUpdate(self, elapsed)
     throttle = 0
 
     local now = GetTime()
+
+    -- Backup aura scan once a second, in case UNIT_AURA misses a bounce.
+    if COMBAT_LOG_BLOCKED and pomAvailable and now >= nextAuraScan then
+        nextAuraScan = now + 1
+        ScanAuras()
+    end
 
     -- Idle grace
     if state.idleAt > 0 and now >= state.idleAt then
@@ -726,7 +885,8 @@ end
 
 SLASH_POMPOM1 = "/pom"
 SLASH_POMPOM2 = "/pompom"
-SlashCmdList["POMPOM"] = function()
+SlashCmdList["POMPOM"] = function(msg)
+    if msg and msg:lower():match("^%s*probe") then Probe() return end
     if not config then return end
     if config:IsShown() then config:Hide() else config:Show() end
 end
@@ -754,7 +914,15 @@ function UpdateAvailability()
     end
 
     if COMBAT_LOG_BLOCKED then
-        -- no bounce tracking here; the recast cooldown bar still works
+        -- no combat log here: track the buff itself instead
+        if pomAvailable then
+            ev:RegisterEvent("UNIT_AURA")
+            ev:RegisterEvent("GROUP_ROSTER_UPDATE")
+            ScanAuras()
+        else
+            ev:UnregisterEvent("UNIT_AURA")
+            ev:UnregisterEvent("GROUP_ROSTER_UPDATE")
+        end
     elseif pomAvailable then
         ev:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
     else
@@ -777,10 +945,18 @@ ev:SetScript("OnEvent", function(self, event, ...)
         UpdateAvailability()
         print("|cffFFD100PomPom|r loaded. Use |cffFFD100/pom|r for options.")
         if COMBAT_LOG_BLOCKED then
-            print("|cffFFD100PomPom|r: this client blocks the combat log for addons, so bounce tracking is off. The recast cooldown bar still works.")
+            print("|cffFFD100PomPom|r: this client blocks the combat log, so PomPom tracks the Prayer of Mending buff instead. |cffFFD100/pom probe|r shows what it can see.")
         end
     elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
         HandleCombatLog()
+    elseif event == "UNIT_AURA" then
+        local unit = ...
+        if unit == "player" or (type(unit) == "string" and not IsSecret(unit)
+            and (unit:match("^party%d") or unit:match("^raid%d"))) then
+            ScanAuras()
+        end
+    elseif event == "GROUP_ROSTER_UPDATE" then
+        ScanAuras()
     elseif event == "PLAYER_REGEN_DISABLED" then
         inCombat = true
         ApplyFadeState()

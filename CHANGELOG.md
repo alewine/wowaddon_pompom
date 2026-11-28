@@ -17,6 +17,14 @@
   let addons register the combat log, so PomPom no longer tries there.
   Bounce tracking is off on Forever for now (PomPom says so at login);
   the recast cooldown bar still works.
+- Forever: track Prayer of Mending from the buff itself instead of the
+  combat log. PomPom looks for your PoM on you and your group whenever
+  their buffs change (and once a second as a backup), and reads the
+  target, charges and expiry from the buff. Aura reads that Forever
+  blocks or hides in combat are skipped, keeping the last known state.
+- Add `/pom probe`, which prints what the client exposes about PoM: the
+  spell ID, its aura secrecy level, and what each lookup returns on each
+  group member.
 
 ## 1.6.3
 - Add provisional WoW Forever support (Interface 16001). Not yet verified
