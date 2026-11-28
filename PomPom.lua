@@ -623,7 +623,7 @@ local RING_RADIUS   = 27 -- to the middle of the ring
 local RING_WIDTH    = 3
 local RING_SEGMENTS = 72
 local RING_TRACK    = { 0, 0, 0, 0.55 }
-local RING_COOLDOWN = { 0.31, 0.58, 0.96, 1 }
+local RING_COOLDOWN = { 0.95, 0.76, 0.29, 1 } -- gold, like the icon
 local RING_READY    = { 1, 0.82, 0.20 }
 
 -- Crop a texture to a circle (needs mask textures; else it stays square).
@@ -711,6 +711,7 @@ local function CreateMainFrame()
     ringSpark = main:CreateTexture(nil, "OVERLAY")
     ringSpark:SetTexture("Interface\\CastingBar\\UI-CastingBar-Spark")
     ringSpark:SetBlendMode("ADD")
+    ringSpark:SetVertexColor(1, 0.85, 0.35, 1)
     ringSpark:SetSize(16, 3 * RING_WIDTH + 6)
     ringSpark:Hide()
 
