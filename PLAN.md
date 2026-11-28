@@ -21,7 +21,7 @@ Run with `/pom probe` on Bill's priest (level 60, PoM talent), grouped with Pheu
 - Out of combat: track PoM from the buff on the player and group (`UNIT_AURA`, roster changes, 1 s backup scan).
 - In combat: no buff scans; keep the last known state. Charges show "?" and the name goes grey. Rescan when combat ends.
 - Own casts restart the 30 s timer with 5 charges on the cast target. The cast comes from `UNIT_SPELLCAST_SUCCEEDED`, or from PoM's cooldown starting if the spell ID is secret.
-- `/pom probe` (v4): spell IDs, secrecy, each lookup per group member, buff lists per filter, cooldown, last cast caught.
+- `/pom probe` (v5): spell IDs, secrecy, each lookup per group member, buff lists per filter, cooldown, last cast caught.
 
 Tested offline with a mocked client only. The v4 in-combat behaviour hasn't been seen in game yet.
 
@@ -40,7 +40,7 @@ Tested offline with a mocked client only. The v4 in-combat behaviour hasn't been
 
 ## Next: code
 
-1. **Self-timed recast cooldown (planned, not built).** If the cooldown is secret in combat, the bar freezes and the pulse and beep never fire. Fallback: on a caught PoM cast, time the cooldown ourselves (cast time + `POM_COOLDOWN`, 10 s; confirm Forever's value from an out-of-combat probe) and drive the bar, pulse and beep from that whenever the real cooldown reads as secret. Caveat: if the cast event's spell ID is also secret, cast detection falls back to the cooldown, which would then be secret too, and nothing catches the cast. The probe's `last cast:` line shows whether that's the case.
+1. **Self-timed recast cooldown: built in v5, needs an in-game check.** Test on 2026-11-28 (solo, PoM on self): in combat the cooldown reads `<secret>` (bar froze, no beep), but `UNIT_SPELLCAST_SUCCEEDED` still gives the spell ID, and out of combat the cooldown reads 10 s. So when the cooldown is secret, PomPom now times it from the last caught cast plus the last readable duration. Offline test: one beep 10 s after each cast, none early.
 2. **Expiry in combat.** The pulse and beep need PomPom to think PoM is active. On Forever in combat that means within 30 s of the last cast or of the last out-of-combat state. If that runs out mid-fight, the frame goes idle while PoM may still be bouncing. Options: stay "active, unknown" until combat ends; or keep the cue tied to the recast cooldown only. Decide after the test.
 3. **Charges after a cast in combat.** Showing "?" is honest. Optionally show "5" until the first expected bounce; probably not worth it.
 

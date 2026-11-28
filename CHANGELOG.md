@@ -32,6 +32,10 @@
   greyed, and restarts the 30s timer on your target whenever you cast
   PoM (seen from your own cast event, or from PoM's cooldown starting).
   It rescans as soon as combat ends.
+- Forever, in combat: the recast cooldown is hidden from addons too, so the
+  blue bar froze and the ready pulse and beep never fired. PomPom now times
+  the cooldown itself from your last Prayer of Mending cast, using the
+  cooldown it last read out of combat (10s on Forever).
 
 ## 1.6.3
 - Add provisional WoW Forever support (Interface 16001). Not yet verified

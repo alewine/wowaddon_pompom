@@ -336,6 +336,7 @@ local POM_AURA_IDS = { 401877, 41635, 33076 }
 local auraStatus = "not scanned yet" -- last scan result, for /pom probe
 local nextAuraScan = 0
 local lastPomCastAt = 0 -- GetTime() of our last PoM cast
+local knownCooldown = POM_COOLDOWN -- PoM's real cooldown, read whenever it isn't secret
 
 local function GroupUnits()
     local units = { "player" }
@@ -496,7 +497,7 @@ end
 
 local function Probe()
     local function p(...) print("|cffFFD100PomPom probe|r", ...) end
-    p("v4 | project", Show(WOW_PROJECT_ID), "in combat", Show(UnitAffectingCombat("player")))
+    p("v5 | project", Show(WOW_PROJECT_ID), "in combat", Show(UnitAffectingCombat("player")))
     p("spell", Show(POM_SPELL_NAME), "id", Show(POM_SPELL_ID), "known", Show(SpellKnown(POM_SPELL_ID)))
 
     if C_Secrets and C_Secrets.GetSpellAuraSecrecy then
@@ -611,9 +612,13 @@ local function OnUpdate(self, elapsed)
     local start, duration = SpellCooldown(POM_SPELL_ID)
     local cdReady = true
     if IsSecret(start) or IsSecret(duration) then
-        -- Can't read it this frame: leave the bar and the ready state as they were.
-        cdReady = wasCdReady
+        -- Forever hides the cooldown in combat. Time it ourselves from the last
+        -- PoM cast we caught, using the duration last read out of combat.
+        local remain = math.max(0, (lastPomCastAt + knownCooldown) - now)
+        cdBar:SetValue(remain / POM_COOLDOWN)
+        if remain > 0 then cdReady = false end
     elseif start and duration and duration > 1.5 then
+        knownCooldown = duration
         if COMBAT_LOG_BLOCKED then CheckCooldownCast(start, duration, now) end
         local remain = math.max(0, (start + duration) - now)
         cdBar:SetValue(remain / POM_COOLDOWN)
