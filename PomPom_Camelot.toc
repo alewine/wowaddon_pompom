@@ -1,0 +1,13 @@
+## Interface: 16001
+## AllowLoadGameType: camelot
+## Title: PomPom
+## Notes: Prayer of Mending tracker (self-cast)
+## Author: Zeroseven
+## Version: @project-version@
+## X-Category: Buffs & Debuffs
+## X-License: MIT
+## X-Website: https://github.com/alewine/wowaddon_pompom
+## X-Curse-Project-ID: 1680485
+## SavedVariablesPerCharacter: PomPomDB
+
+PomPom.lua

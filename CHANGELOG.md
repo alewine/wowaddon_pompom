@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+- Fix WoW Forever loading. The 1.6.3 support listed Forever only as
+  `Interface-Classic_Beta: 16001`, which the live client ignores, so
+  PomPom never loaded there. A `PomPom_Camelot.toc` now declares
+  Interface 16001 and `AllowLoadGameType: camelot`, the way other
+  Forever addons do.
+
 ## 1.6.3
 - Add provisional WoW Forever support (Interface 16001). Not yet verified
   live — Forever's beta is level-capped at 30 and Prayer of Mending is a
