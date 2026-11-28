@@ -464,9 +464,42 @@ local function Probe()
                     p(unit, Show(UnitName(unit)), t[1] .. ":", "spellId", Show(aura.spellId),
                       "stacks", Show(aura.applications), "expires", Show(aura.expirationTime),
                       "duration", Show(aura.duration), "source", Show(aura.sourceUnit))
-                elseif how ~= "none" then
+                else
                     p(unit, t[1] .. ":", how)
                 end
+            end
+
+            -- Walk the unit's buffs with each filter. HealBot uses
+            -- RAID_IN_COMBAT on Forever in combat; it may show PoM when the
+            -- direct lookups don't. List PoM matches and unreadable entries.
+            local pomIDs = {}
+            for _, id in ipairs(PomIDs()) do pomIDs[id] = true end
+            for _, filter in ipairs({ "HELPFUL|PLAYER", "HELPFUL", "RAID_IN_COMBAT" }) do
+                local n, hidden, err, hits = 0, 0, nil, {}
+                if U.GetAuraDataByIndex then
+                    for i = 1, 40 do
+                        local ok, a = pcall(U.GetAuraDataByIndex, unit, i, filter)
+                        if not ok then err = "error at #" .. i break end
+                        if a == nil then break end
+                        if IsSecret(a) then
+                            hidden = hidden + 1
+                        else
+                            n = n + 1
+                            local sid, nm = a.spellId, a.name
+                            local match = (not IsSecret(sid) and pomIDs[sid])
+                                or (not IsSecret(nm) and nm == POM_SPELL_NAME)
+                            if (match or IsSecret(sid)) and #hits < 6 then
+                                hits[#hits + 1] = ("#%d %s id %s stacks %s inst %s src %s"):format(i,
+                                    match and "POM" or "?", Show(sid), Show(a.applications),
+                                    Show(a.auraInstanceID), Show(a.sourceUnit))
+                            end
+                        end
+                    end
+                else
+                    err = "GetAuraDataByIndex missing"
+                end
+                p(unit, "list " .. filter .. ":", n .. " auras,", hidden .. " hidden", err or "",
+                  #hits > 0 and ("| " .. table.concat(hits, "; ")) or "")
             end
         end
     end
